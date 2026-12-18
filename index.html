@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Heightmap &amp; Terrain Generator — 16/32-Bit Terrain &amp; 3D Exporter</title>
+  <meta name="description" content="Client-side 16/32-bit heightmap, texture map, GIS georeferencing, and 3D terrain mesh (GLB/OBJ/STL) generator for Unreal Engine 5, Blender, Godot, Unity, and 3D printing." />
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon">⛰️</span>
+      <div>
+        <h1>Heightmap &amp; Terrain Generator</h1>
+        <span class="brand-sub">16/32-Bit Heightmaps &amp; 3D Terrain • UE5 / Blender / Godot / Unity / 3D Print</span>
+      </div>
+    </div>
+
+    <div class="view-switcher" role="tablist">
+      <button class="view-btn active" data-view="map">Map</button>
+      <button class="view-btn" data-view="split">Split</button>
+      <button class="view-btn" data-view="3d">3D</button>
+    </div>
+
+    <div class="topbar-actions">
+      <div class="search-box">
+        <input id="placeSearch" type="text" placeholder="Search place or paste lat, lng..." autocomplete="off" />
+        <button id="searchBtn" title="Search">🔍</button>
+        <div id="searchResults" class="search-dropdown hidden"></div>
+      </div>
+      <button id="copyLinkBtn" class="btn-secondary" title="Copy URL with current settings">Copy Link</button>
+      <button id="resetBtn" class="btn-secondary" title="Reset to default Himalaya location">Reset</button>
+    </div>
+  </header>
+
+  <main class="workspace view-map" id="workspace">
+    <!-- Left / Main Viewport -->
+    <section class="viewport-area">
+      <div class="map-pane" id="mapPane">
+        <div id="map"></div>
+        <div class="map-nudge-controls" title="Nudge export box by 1 tile step">
+          <button class="nudge-btn" data-dir="n">▲</button>
+          <div class="nudge-mid">
+            <button class="nudge-btn" data-dir="w">◀</button>
+            <button class="nudge-btn" id="centerMapBtn" title="Center on export box">◎</button>
+            <button class="nudge-btn" data-dir="e">▶</button>
+          </div>
+          <button class="nudge-btn" data-dir="s">▼</button>
+        </div>
+        <div class="map-status-pill" id="areaSummaryPill">
+          8.5 × 8.5 km — 16.9 m/px
+        </div>
+      </div>
+
+      <div class="preview3d-pane" id="preview3dPane">
+        <div id="threeContainer"></div>
+        <div class="preview3d-toolbar">
+          <button id="refresh3dBtn" class="btn-small">↻ Refresh 3D</button>
+          <button id="resetCam3dBtn" class="btn-small">Reset Cam</button>
+          <label class="inline-toggle">
+            <input type="checkbox" id="wireframe3d" /> Wireframe
+          </label>
+          <label class="inline-range">
+            Sun: <input type="range" id="sunAngle3d" min="5" max="85" value="38" />
+          </label>
+          <select id="texture3dMode" class="select-small">
+            <option value="elevation">Elevation Tint</option>
+            <option value="imagery">Map Imagery</option>
+            <option value="greyscale">Greyscale</option>
+          </select>
+        </div>
+        <div id="preview3dOverlay" class="preview3d-overlay">
+          Click <strong>↻ Refresh 3D</strong> or switch to 3D after loading terrain
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Control Panel -->
+    <aside class="sidebar">
+      <nav class="tab-bar">
+        <button class="tab-btn active" data-tab="area">◱ Area</button>
+        <button class="tab-btn" data-tab="terrain">⛰ Terrain</button>
+        <button class="tab-btn" data-tab="model3d">⬢ 3D &amp; Print</button>
+        <button class="tab-btn" data-tab="export">⤓ Export</button>
+        <button class="tab-btn" data-tab="results">✓ Results <span id="resultsBadge" class="badge hidden">0</span></button>
+      </nav>
+
+      <div class="tab-content">
+        <!-- TAB: AREA -->
+        <div class="tab-panel active" id="tab-area">
+          <h3>Location &amp; Size</h3>
+          <div class="grid-2">
+            <label>
+              Latitude
+              <input type="number" id="latInput" step="0.00001" value="28.15919" />
+            </label>
+            <label>
+              Longitude
+              <input type="number" id="lngInput" step="0.00001" value="86.57227" />
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label>
+              Output Zoom (oz)
+              <input type="number" id="ozInput" min="1" max="16" step="1" value="13" />
+            </label>
+            <label>
+              Map Preview Type
+              <select id="mapLayerSelect">
+                <option value="esriTopo">Esri World Topo</option>
+                <option value="esriImagery">Esri World Imagery</option>
+                <option value="esriRelief">Esri Shaded Relief</option>
+                <option value="osm">OpenStreetMap</option>
+                <option value="openTopo">OpenTopoMap</option>
+                <option value="terrarium">Terrarium (Raw AWS)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label>
+              Output Width (px)
+              <input type="number" id="widthInput" min="32" max="8129" step="1" value="505" />
+            </label>
+            <label>
+              Output Height (px)
+              <input type="number" id="heightInput" min="32" max="8129" step="1" value="505" />
+            </label>
+          </div>
+
+          <label>
+            Preset Sizes (Unreal / Power of Two)
+            <select id="sizePresetSelect">
+              <option value="">Choose preset…</option>
+              <optgroup label="Unreal Engine Recommended">
+                <option value="127">127 × 127</option>
+                <option value="253">253 × 253</option>
+                <option value="505" selected>505 × 505</option>
+                <option value="1009">1009 × 1009</option>
+                <option value="2017">2017 × 2017</option>
+                <option value="4033">4033 × 4033</option>
+                <option value="8129">8129 × 8129</option>
+              </optgroup>
+              <optgroup label="Power of Two">
+                <option value="256">256 × 256</option>
+                <option value="512">512 × 512</option>
+                <option value="1024">1024 × 1024</option>
+                <option value="2048">2048 × 2048</option>
+                <option value="4096">4096 × 4096</option>
+              </optgroup>
+            </select>
+          </label>
+
+          <hr />
+          <h3>Bounds &amp; Scale Info</h3>
+          <div class="info-card" id="boundsInfoCard"></div>
+
+          <hr />
+          <h3>Quick Presets</h3>
+          <div class="preset-chips">
+            <button class="chip" data-lat="28.15919" data-lng="86.57227" data-oz="13">Himalaya</button>
+            <button class="chip" data-lat="27.9881" data-lng="86.9250" data-oz="13">Mt. Everest</button>
+            <button class="chip" data-lat="35.3606" data-lng="138.7274" data-oz="13">Mt. Fuji</button>
+            <button class="chip" data-lat="36.1069" data-lng="-112.1129" data-oz="12">Grand Canyon</button>
+            <button class="chip" data-lat="-7.9425" data-lng="112.9530" data-oz="14">Mt. Bromo</button>
+            <button class="chip" data-lat="-8.4113" data-lng="116.4573" data-oz="13">Mt. Rinjani</button>
+            <button class="chip" data-lat="-6.7596" data-lng="107.6098" data-oz="14">Tangkuban Perahu</button>
+          </div>
+        </div>
+
+        <!-- TAB: TERRAIN -->
+        <div class="tab-panel" id="tab-terrain">
+          <h3>Elevation Data Source</h3>
+          <label>
+            Provider
+            <select id="elevationSourceSelect">
+              <option value="aws">AWS Terrain Tiles (Mapzen Terrarium, Z≤15)</option>
+              <option value="mapterhorn">Mapterhorn (Copernicus 30m + Lidar, Z≤16)</option>
+            </select>
+          </label>
+          <p class="hint">Both sources use open Terrarium RGB encoding: <code>(R×256 + G + B/256) − 32768</code> metres.</p>
+
+          <hr />
+          <h3>Sea Level &amp; Water</h3>
+          <div class="grid-2">
+            <label>
+              Sea Level Shift (m)
+              <input type="number" id="seaLevelInput" step="1" value="0" />
+            </label>
+            <label>
+              Water Level (m)
+              <input type="number" id="waterLevelInput" step="1" value="0" />
+            </label>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="flattenWaterCheck" />
+            Flatten terrain below water level
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="exportWaterMaskCheck" />
+            Also generate Water Mask PNG
+          </label>
+
+          <hr />
+          <h3>Extra Texture Maps</h3>
+          <label>
+            Normal Map
+            <select id="normalMapSelect">
+              <option value="off">Off</option>
+              <option value="directx">DirectX (Unreal Engine)</option>
+              <option value="opengl">OpenGL (Blender / Godot / Unity)</option>
+            </select>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="exportSlopeCheck" />
+            Export Slope Map PNG
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="exportAlbedoCheck" />
+            Export Albedo / Map Imagery PNG
+          </label>
+        </div>
+
+        <!-- TAB: 3D & PRINT -->
+        <div class="tab-panel" id="tab-model3d">
+          <h3>3D Model Settings</h3>
+          <div class="grid-2">
+            <label>
+              Format
+              <select id="modelFormatSelect">
+                <option value="glb">GLB (1 File + Embedded Texture)</option>
+                <option value="obj">OBJ + MTL + Texture PNG</option>
+                <option value="stl">STL (Binary, 3D Print / CAD)</option>
+              </select>
+            </label>
+            <label>
+              Mesh Resolution (mres)
+              <select id="mresSelect">
+                <option value="128">128</option>
+                <option value="256">256</option>
+                <option value="512">512</option>
+                <option value="1024">1024</option>
+                <option value="2048" selected>2048</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label>
+              Up Axis (XYZ Orientation)
+              <select id="modelUpAxisSelect">
+                <option value="yup" selected>Y-Up (Blender / Viewer / Unity)</option>
+                <option value="zup">Z-Up (Unreal / CAD / 3D Print)</option>
+              </select>
+            </label>
+            <label>
+              Material / Texture
+              <select id="modelTextureSelect">
+                <option value="imagery" selected>Map Imagery (Albedo)</option>
+                <option value="elevation">Elevation Tint</option>
+                <option value="none">None (Mesh Only)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label>
+              Scale Mode (scale)
+              <select id="modelScaleSelect">
+                <option value="real" selected>Real world (metres)</option>
+                <option value="print">Print size (mm)</option>
+              </select>
+            </label>
+            <label>
+              Shape
+              <select id="modelShapeSelect">
+                <option value="top">Top surface only</option>
+                <option value="solid">Solid with base (watertight)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2">
+            <label>
+              Print Width (mm)
+              <input type="number" id="printWidthInput" min="10" max="1000" value="150" />
+            </label>
+            <label>
+              Base Thickness (mm)
+              <input type="number" id="baseThicknessInput" min="1" max="100" value="5" />
+            </label>
+          </div>
+
+          <label>
+            Height Exaggeration: <strong id="exagVal">1.0×</strong>
+            <input type="range" id="heightExagInput" min="0.2" max="5.0" step="0.1" value="1.0" />
+          </label>
+
+          <p class="hint" id="meshStatsHint">Mesh grid info updates automatically.</p>
+
+          <div class="action-row">
+            <button id="open3dPreviewBtn" class="btn-secondary">Open 3D Preview</button>
+            <button id="export3dBtn" class="btn-primary">Export 3D Model</button>
+          </div>
+        </div>
+
+        <!-- TAB: EXPORT -->
+        <div class="tab-panel" id="tab-export">
+          <h3>Heightmap File</h3>
+          <div class="grid-2">
+            <label>
+              Output Format
+              <select id="outputFormatSelect">
+                <option value="png16">PNG — 16-Bit Grayscale</option>
+                <option value="r16">RAW — 16-Bit Unsigned (.r16)</option>
+                <option value="r32">RAW — 32-Bit Float Metres (.r32)</option>
+              </select>
+            </label>
+            <label>
+              Normalisation Mode
+              <select id="normModeSelect">
+                <option value="regular" selected>Regular (Min–Max)</option>
+                <option value="smart">Smart (0.1%–99.9%)</option>
+                <option value="off">Off (Raw Sea-Level Range)</option>
+                <option value="manual">Manual From / To</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid-2 hidden" id="manualNormRow">
+            <label>
+              Norm From (m)
+              <input type="number" id="normFromInput" value="0" step="10" />
+            </label>
+            <label>
+              Norm To (m)
+              <input type="number" id="normToInput" value="8850" step="10" />
+            </label>
+          </div>
+
+          <hr />
+          <h3>Import Helpers &amp; GIS</h3>
+          <label class="checkbox-row">
+            <input type="checkbox" id="exportScriptsCheck" checked />
+            Generate Unreal Engine 5 &amp; Blender Python import scripts
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="exportWorldFileCheck" checked />
+            Generate GIS Georeferencing (.pgw + .prj EPSG:3857)
+          </label>
+        </div>
+
+        <!-- TAB: RESULTS -->
+        <div class="tab-panel" id="tab-results">
+          <h3>Generated Outputs</h3>
+          <div id="resultsList" class="results-list">
+            <p class="empty-state">No exports yet. Click <strong>Generate Heightmap</strong> below to fetch elevation tiles and build your files.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sticky Footer Action Bar -->
+      <div class="sidebar-footer">
+        <div id="progressBarWrap" class="progress-wrap hidden">
+          <div id="progressBar" class="progress-bar"></div>
+          <span id="progressText">Fetching tiles...</span>
+        </div>
+        <div class="footer-buttons">
+          <button id="generateHeightmapBtn" class="btn-primary">⬇ Generate Heightmap</button>
+          <button id="generateAlbedoBtn" class="btn-secondary">🗺 Albedo</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.145.0/build/three.min.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.145.0/examples/js/controls/OrbitControls.js" crossorigin=""></script>
+  <script src="./js/geo.js"></script>
+  <script src="./js/elevation.js"></script>
+  <script src="./js/encoders.js"></script>
+  <script src="./js/mesh3d.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

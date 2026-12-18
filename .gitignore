@@ -1,0 +1,16 @@
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+*.log
+.env
+*.glb
+*.stl
+*.obj
+*.mtl
+*.r16
+*.r32
+*.pgw
+*.prj
